@@ -3093,11 +3093,21 @@ nav button[aria-selected="true"] { background: var(--accent); color: var(--accen
     try { data = JSON.parse(await f.text()); } catch { toast('That file isn’t a ChatTalk backup'); return; }
     if (!data || data.app !== 'chattalk' || !Array.isArray(data.words)) { toast('That file isn’t a ChatTalk backup'); return; }
     const have = new Set(words.map((w) => w.id));
-    let nw = 0, ns = 0;
+    let nw = 0, ns = 0, nu = 0;
     for (const w of data.words) {
       if (!w || !w.word || !w.lang) continue;
       const id = wordId(w.lang, w.word);
-      if (have.has(id)) continue;
+      if (have.has(id)) {
+        // a word you already have: keep it, but take the backup's sets, and its source in place of "Added by you"
+        const cur = words.find((x) => x.id === id); if (!cur) continue;
+        const sets = [...new Set([...(cur.sets || []), ...(w.sets || [])])];
+        const relabel = w.sessionTitle && w.sessionTitle !== 'Added by you' && (!cur.sessionTitle || cur.sessionTitle === 'Added by you');
+        if (sets.length === (cur.sets || []).length && !relabel) continue;
+        if (sets.length) cur.sets = sets;
+        if (relabel) cur.sessionTitle = w.sessionTitle;
+        await putWord(cur).catch(() => {}); nu++;
+        continue;
+      }
       const x = { ...w, id, word: caseFor(w.word, w.part_of_speech), root: caseFor(w.root, w.part_of_speech) };
       have.add(id); words.push(x); await putWord(x).catch(() => {}); nw++;
     }
@@ -3116,7 +3126,7 @@ nav button[aria-selected="true"] { background: var(--accent); color: var(--accen
     const known = new Set(CATALOG.map(([c]) => c));
     for (const c of data.langs || []) if (known.has(c) && !settings.langs.includes(c)) settings.langs.push(c);
     fixPair(); saveSettings(); rerender();
-    toast(nw || ns ? `Added ${plural(nw, 'word')} and ${plural(ns, 'recording')}` : 'Nothing new. You already have everything in that backup.');
+    toast(nw || ns || nu ? `Added ${plural(nw, 'word')} and ${plural(ns, 'recording')}${nu ? ` · updated ${plural(nu, 'word')} you already had` : ''}` : 'Nothing new. You already have everything in that backup.');
   };
 
   // ---------- boot ----------
