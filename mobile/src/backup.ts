@@ -62,10 +62,20 @@ export async function restore(words: Word[], sessions: Session[], settings: Sett
 export function merge(data: Partial<Backup>, words: Word[], sessions: Session[], settings: Settings): Restored {
   const have = new Set(words.map((w) => w.id));
   const newWords: Word[] = [];
+  const updated = new Map<string, Word>();
   for (const w of data.words || []) {
     if (!w || !w.word || !w.lang) continue;
     const id = wordId(w.lang, w.word);
-    if (have.has(id)) continue;
+    if (have.has(id)) {
+      // a word you already have: keep it, but take the backup's sets, and its source in place of "Added by you"
+      const cur = updated.get(id) || words.find((x) => x.id === id);
+      if (!cur) continue;
+      const sets = [...new Set([...(cur.sets || []), ...(w.sets || [])])];
+      const relabel = !!w.sessionTitle && w.sessionTitle !== 'Added by you' && (!cur.sessionTitle || cur.sessionTitle === 'Added by you');
+      if (sets.length === (cur.sets || []).length && !relabel) continue;
+      updated.set(id, { ...cur, ...(sets.length ? { sets } : {}), ...(relabel ? { sessionTitle: w.sessionTitle } : {}) });
+      continue;
+    }
     have.add(id);
     newWords.push({ ...w, id, word: caseFor(w.word, w.part_of_speech), root: caseFor(w.root, w.part_of_speech) });
   }
@@ -89,10 +99,14 @@ export function merge(data: Partial<Backup>, words: Word[], sessions: Session[],
   for (const c of data.langs || []) if (known.has(c) && !langs.includes(c)) langs.push(c);
   const nw = newWords.length;
   const ns = newSessions.length;
+  const nu = updated.size;
   return {
-    words: [...words, ...newWords].sort((a, b) => b.createdAt - a.createdAt),
+    words: [...words.map((w) => updated.get(w.id) || w), ...newWords].sort((a, b) => b.createdAt - a.createdAt),
     sessions: [...sessions, ...newSessions].sort((a, b) => b.createdAt - a.createdAt),
     settings: { ...settings, glossary: lines.join('\n'), langs, ...fixPair(langs, settings.source, settings.target) },
-    message: nw || ns ? `Added ${plural(nw, 'word')} and ${plural(ns, 'recording')}` : 'Nothing new. You already have everything in that backup.',
+    message:
+      nw || ns || nu
+        ? `Added ${plural(nw, 'word')} and ${plural(ns, 'recording')}${nu ? ` · updated ${plural(nu, 'word')} you already had` : ''}`
+        : 'Nothing new. You already have everything in that backup.',
   };
 }
